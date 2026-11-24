@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QFrame, QScrollArea, QApplication, QStatusBar, QToolBar, QSizePolicy,
     QGridLayout, QGroupBox, QSpinBox, QCheckBox, QInputDialog, QSpacerItem,
     QProgressDialog, QStyledItemDelegate, QStyle, QColorDialog, QRadioButton,
-    QMenu,
+    QMenu, QTabBar,
 )
 from PyQt6.QtCore import (Qt, QSize, pyqtSignal, QTimer, QRect, QPoint, QSizeF, QRectF,
                            QAbstractListModel, QModelIndex, QPointF)
@@ -2251,7 +2251,10 @@ class ControlWindow(QMainWindow):
         self._in_pres_mode = False
         self._pres_pixmaps = []
         self._pres_slides_data: list[dict] = []   # raw slide dicts for current presentation
-        self._service_items: list[dict] = []
+        # Serviciu cu tab-uri (file, stil Chrome). _service_items = itemele tab-ului
+        # activ (proprietate mai jos), ca tot codul existent să meargă pe tab-ul activ.
+        self._service_tabs: list[dict] = [{"name": "Serviciu", "items": []}]
+        self._active_tab: int = 0
         self._service_path: str = ""
         self._remote_running = False
         self._live_preview_active = False
@@ -2486,13 +2489,13 @@ class ControlWindow(QMainWindow):
         return os.path.join(d, "autosave_service.gps")
 
     def _autosave_service(self):
-        """Persist the current service to the autosave file (best-effort)."""
+        """Persist the current service (toate filele) to the autosave file."""
         try:
-            items = getattr(self, "_service_items", None)
-            if not items:
+            tabs = getattr(self, "_service_tabs", None)
+            if not tabs or not any(t.get("items") for t in tabs):
                 return
-            sm.save_service(self._autosave_service_path(), items,
-                            getattr(self, "_profile_name", "Default"))
+            sm.save_service_tabs(self._autosave_service_path(), tabs,
+                                 getattr(self, "_profile_name", "Default"))
         except Exception:
             pass
 
@@ -3736,6 +3739,245 @@ class ControlWindow(QMainWindow):
         root_layout.addWidget(bottom_w)
         return w
 
+    # ── Service tabs (file, stil Chrome) ──────────────────────────────────────
+    @property
+    def _service_items(self):
+        """Itemele tab-ului de serviciu activ (compat cu tot codul existent)."""
+        try:
+            return self._service_tabs[self._active_tab]["items"]
+        except Exception:
+            return []
+
+    @_service_items.setter
+    def _service_items(self, value):
+        if not isinstance(value, list):
+            value = []
+        try:
+            self._service_tabs[self._active_tab]["items"] = value
+        except Exception:
+            # Fallback: dacă modelul nu e inițializat încă.
+            self._service_tabs = [{"name": "Serviciu", "items": value}]
+            self._active_tab = 0
+
+    def _refresh_service_tabbar(self):
+        """Reconstruiește bara de tab-uri din _service_tabs."""
+        tb = getattr(self, "_service_tabbar", None)
+        if tb is None:
+            return
+        tb.blockSignals(True)
+        while tb.count():
+            tb.removeTab(0)
+        for tab in self._service_tabs:
+            tb.addTab(tab.get("name", "Serviciu"))
+        if not (0 <= self._active_tab < len(self._service_tabs)):
+            self._active_tab = 0
+        tb.setCurrentIndex(self._active_tab)
+        # Nu lăsa ultimul tab să fie închis (gol să rămână măcar unul).
+        tb.setTabsClosable(len(self._service_tabs) > 1)
+        tb.blockSignals(False)
+
+    def _switch_service_tab(self, idx: int):
+        if 0 <= idx < len(self._service_tabs):
+            self._active_tab = idx
+            self._refresh_service_list()
+
+    def _add_service_tab(self, checked=False, name: str = None, items: list = None,
+                         switch: bool = True):
+        """Adaugă un tab nou (gol sau cu iteme). Întoarce indexul noului tab."""
+        if not name:
+            name = self._unique_tab_name("Fila")
+        self._service_tabs.append({"name": name, "items": list(items) if items else []})
+        new_idx = len(self._service_tabs) - 1
+        if switch:
+            self._active_tab = new_idx
+        self._refresh_service_tabbar()
+        self._refresh_service_list()
+        self._mark_service_modified(True)
+        return new_idx
+
+    def _unique_tab_name(self, base: str) -> str:
+        existing = {t.get("name", "") for t in self._service_tabs}
+        if base not in existing:
+            return base
+        i = 2
+        while f"{base} {i}" in existing:
+            i += 1
+        return f"{base} {i}"
+
+    def _rename_service_tab(self, idx: int):
+        if not (0 <= idx < len(self._service_tabs)):
+            return
+        cur = self._service_tabs[idx].get("name", "")
+        new, ok = QInputDialog.getText(self, "Redenumește fila", "Nume:", text=cur)
+        if ok and new.strip():
+            self._service_tabs[idx]["name"] = new.strip()
+            self._refresh_service_tabbar()
+            self._mark_service_modified(True)
+
+    def _close_service_tab(self, idx: int):
+        if not (0 <= idx < len(self._service_tabs)) or len(self._service_tabs) <= 1:
+            return
+        if self._service_tabs[idx].get("items"):
+            _nm = self._service_tabs[idx].get("name", "")
+            _cnt = len(self._service_tabs[idx]["items"])
+            if QMessageBox.question(
+                self, "Închide fila",
+                f"Închizi fila „{_nm}” cu {_cnt} iteme?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            ) != QMessageBox.StandardButton.Yes:
+                return
+        self._service_tabs.pop(idx)
+        if self._active_tab >= len(self._service_tabs):
+            self._active_tab = len(self._service_tabs) - 1
+        elif self._active_tab > idx:
+            self._active_tab -= 1
+        self._refresh_service_tabbar()
+        self._refresh_service_list()
+        self._mark_service_modified(True)
+
+    def _on_service_tab_moved(self, frm: int, to: int):
+        if frm == to:
+            return
+        try:
+            self._service_tabs.insert(to, self._service_tabs.pop(frm))
+            self._active_tab = self._service_tabbar.currentIndex()
+            self._refresh_service_list()
+            self._mark_service_modified(True)
+        except Exception:
+            pass
+
+    def _service_tab_menu(self, pos):
+        tb = self._service_tabbar
+        idx = tb.tabAt(pos)
+        if idx < 0:
+            return
+        m = QMenu(self)
+        m.addAction("✏ Redenumește", lambda: self._rename_service_tab(idx))
+        m.addAction("➕ Fila nouă", lambda: self._add_service_tab())
+        if len(self._service_tabs) > 1:
+            m.addSeparator()
+            m.addAction("✕ Închide fila", lambda: self._close_service_tab(idx))
+        m.exec(tb.mapToGlobal(pos))
+
+    def _apply_loaded_service(self, result):
+        """Aplică un serviciu încărcat: dict cu 'tabs' (file) sau 'items' (vechi),
+        ori o listă simplă. Reconstruiește filele + reîmprospătează UI-ul."""
+        tabs = None
+        if isinstance(result, dict) and isinstance(result.get("tabs"), list):
+            tabs = result["tabs"]
+        elif isinstance(result, dict) and "items" in result:
+            tabs = [{"name": "Serviciu", "items": result.get("items") or []}]
+        elif isinstance(result, list):
+            tabs = [{"name": "Serviciu", "items": result}]
+        norm = []
+        for t in (tabs or []):
+            if isinstance(t, dict):
+                its = t.get("items")
+                norm.append({"name": t.get("name", "Serviciu"),
+                             "items": its if isinstance(its, list) else []})
+        self._service_tabs = norm or [{"name": "Serviciu", "items": []}]
+        self._active_tab = 0
+        self._refresh_service_tabbar()
+        self._refresh_service_list()
+
+    def _add_service_tabs_from_result(self, result, base_name: str):
+        """Adaugă filele dintr-un serviciu încărcat ca FILE NOI (nu înlocuiește)."""
+        new_tabs = []
+        if isinstance(result, dict) and isinstance(result.get("tabs"), list):
+            for t in result["tabs"]:
+                if isinstance(t, dict):
+                    its = t.get("items")
+                    new_tabs.append({"name": self._unique_tab_name(t.get("name") or base_name),
+                                     "items": its if isinstance(its, list) else []})
+        elif isinstance(result, dict) and "items" in result:
+            new_tabs.append({"name": self._unique_tab_name(base_name),
+                             "items": result.get("items") or []})
+        elif isinstance(result, list):
+            new_tabs.append({"name": self._unique_tab_name(base_name), "items": result})
+        if not new_tabs:
+            return
+        # Dacă serviciul curent e o singură filă goală, o înlocuim (ca să nu rămână goală).
+        if len(self._service_tabs) == 1 and not self._service_tabs[0].get("items"):
+            self._service_tabs = []
+        first = len(self._service_tabs)
+        self._service_tabs.extend(new_tabs)
+        self._active_tab = first
+        self._refresh_service_tabbar()
+        self._refresh_service_list()
+
+    @staticmethod
+    def _safe_filename(name: str) -> str:
+        import re as _re
+        s = _re.sub(r'[<>:"/\\|?*]+', '', (name or "Fila")).strip()
+        s = _re.sub(r'\s+', '_', s)
+        return s or "Fila"
+
+    def _import_service_to_new_tab(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Importă serviciu în filă nouă", self._service_path or "",
+            "CantioPresenter Service (*.gps)")
+        if not path:
+            return
+        try:
+            result = sm.load_service(path)
+            base = os.path.splitext(os.path.basename(path))[0]
+            self._add_service_tabs_from_result(result, base)
+            self._mark_service_modified(True)
+            self._toasts.success(f"Importat în filă nouă: {base}")
+        except Exception as e:
+            QMessageBox.critical(self, "Eroare", str(e))
+
+    def _export_service_tabs_folder(self):
+        if not any(t.get("items") for t in self._service_tabs):
+            QMessageBox.information(self, "Serviciu gol", "Nu ai nimic de exportat.")
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Alege folderul pentru export file")
+        if not folder:
+            return
+        try:
+            n = 0
+            for i, t in enumerate(self._service_tabs, 1):
+                fname = os.path.join(folder, f"{i:02d}-{self._safe_filename(t.get('name'))}.gps")
+                sm.save_service_tabs(fname, [t], self._profile_name)
+                n += 1
+            self._toasts.success(f"Exportate {n} file în folder")
+            self._update_status(song_msg=f"Exportate {n} file în: {os.path.basename(folder)}")
+        except Exception as e:
+            QMessageBox.critical(self, "Eroare", str(e))
+
+    def _import_service_folder(self):
+        import glob as _glob, re as _re
+        folder = QFileDialog.getExistingDirectory(self, "Alege folderul cu file (.gps)")
+        if not folder:
+            return
+        files = sorted(_glob.glob(os.path.join(folder, "*.gps")))
+        if not files:
+            QMessageBox.information(self, "Niciun fișier", "Folderul nu conține fișiere .gps.")
+            return
+        added = 0
+        for f in files:
+            try:
+                result = sm.load_service(f)
+                base = os.path.splitext(os.path.basename(f))[0]
+                base = _re.sub(r'^\d+[-_]\s*', '', base)   # scoate prefixul „01-"
+                self._add_service_tabs_from_result(result, base)
+                added += 1
+            except Exception:
+                pass
+        if added:
+            self._mark_service_modified(True)
+            self._toasts.success(f"Importate {added} file din folder")
+
+    def _service_more_menu(self):
+        m = QMenu(self)
+        m.addAction("📥  Importă serviciu în filă nouă", self._import_service_to_new_tab)
+        m.addSeparator()
+        m.addAction("📦  Exportă filele → folder", self._export_service_tabs_folder)
+        m.addAction("📂  Importă folder cu file", self._import_service_folder)
+        btn = getattr(self, "_service_more_btn", None)
+        if btn is not None:
+            m.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+
     # ── Service Panel (center-top) ────────────────────────────────────────────
 
     def _build_service_panel(self):
@@ -3774,7 +4016,58 @@ class ControlWindow(QMainWindow):
             b.clicked.connect(slot)
             hdr_layout.addWidget(b)
 
+        # Buton „⋯" — import/export file
+        self._service_more_btn = QPushButton("⋯")
+        self._service_more_btn.setToolTip("Import/Export file")
+        self._service_more_btn.setFixedSize(26, 26)
+        self._service_more_btn.setStyleSheet(
+            "QPushButton { background: #141a20; color: #888; border: 1px solid #1e2530; "
+            "border-radius: 4px; font-size: 14px; padding: 0; }"
+            "QPushButton:hover { background: #1c2530; color: #e0e0e0; }"
+        )
+        self._service_more_btn.clicked.connect(self._service_more_menu)
+        hdr_layout.addWidget(self._service_more_btn)
+
         layout.addWidget(hdr)
+
+        # ── Bară de file (tab-uri, stil Chrome) ───────────────────────────────
+        tabrow = QWidget()
+        tabrow.setFixedHeight(30)
+        tabrow.setStyleSheet("background:#0a0d10; border-bottom:1px solid #1a2030;")
+        tabrow_l = QHBoxLayout(tabrow)
+        tabrow_l.setContentsMargins(4, 2, 4, 0)
+        tabrow_l.setSpacing(2)
+        self._service_tabbar = QTabBar()
+        self._service_tabbar.setExpanding(False)
+        self._service_tabbar.setMovable(True)
+        self._service_tabbar.setDrawBase(False)
+        self._service_tabbar.setElideMode(Qt.TextElideMode.ElideRight)
+        self._service_tabbar.setStyleSheet(
+            "QTabBar::tab { background:#141a20; color:#aaa; border:1px solid #1e2530; "
+            "border-bottom:none; border-top-left-radius:5px; border-top-right-radius:5px; "
+            "padding:3px 10px; margin-right:2px; max-width:140px; font-size:11px; }"
+            "QTabBar::tab:selected { background:#1c2a3a; color:#fff; }"
+            "QTabBar::tab:hover { background:#1c2530; }"
+            "QTabBar::close-button { subcontrol-position: right; }"
+        )
+        self._service_tabbar.currentChanged.connect(self._switch_service_tab)
+        self._service_tabbar.tabCloseRequested.connect(self._close_service_tab)
+        self._service_tabbar.tabBarDoubleClicked.connect(self._rename_service_tab)
+        self._service_tabbar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._service_tabbar.customContextMenuRequested.connect(self._service_tab_menu)
+        self._service_tabbar.tabMoved.connect(self._on_service_tab_moved)
+        tabrow_l.addWidget(self._service_tabbar, 1)
+        _addtab = QPushButton("+")
+        _addtab.setToolTip("Filă nouă")
+        _addtab.setFixedSize(24, 22)
+        _addtab.setStyleSheet(
+            "QPushButton { background:#141a20; color:#8ab; border:1px solid #1e2530; "
+            "border-radius:4px; font-size:15px; font-weight:bold; padding:0; }"
+            "QPushButton:hover { background:#1c2530; color:#fff; }"
+        )
+        _addtab.clicked.connect(self._add_service_tab)
+        tabrow_l.addWidget(_addtab)
+        layout.addWidget(tabrow)
 
         # Service list
         self._service_list = QListWidget()
@@ -3853,6 +4146,7 @@ class ControlWindow(QMainWindow):
             btn_layout.addWidget(b)
 
         layout.addWidget(btn_row)
+        self._refresh_service_tabbar()
         return w
 
     # ── Right Panel ───────────────────────────────────────────────────────────
@@ -11179,16 +11473,12 @@ class ControlWindow(QMainWindow):
         self._refresh_categories()
         self._load_library()
 
-    def _on_service_loaded(self, items):
-        # load_service() întoarce {"items": [...], "metadata": {...}} — acceptă și
-        # dict-ul întreg, nu doar lista (altfel „Ultimul serviciu" golea tot + eroare).
-        if isinstance(items, dict):
-            items = items.get("items", [])
-        if not isinstance(items, list):
-            items = []
-        self._service_items = items
-        self._refresh_service_list()
-        self._update_status(song_msg=f"Serviciu încărcat: {len(items)} items")
+    def _on_service_loaded(self, result):
+        # load_service() întoarce dict cu 'tabs' (file) sau 'items' (vechi). Acceptă
+        # ambele (altfel „Ultimul serviciu" golea tot + eroare).
+        self._apply_loaded_service(result)
+        total = sum(len(t.get("items", [])) for t in self._service_tabs)
+        self._update_status(song_msg=f"Serviciu încărcat: {total} items")
 
     def _on_online_send_live(self, slides: list, title: str, author: str):
         """Handle 'Trimite Live' from Online Songs tab."""
@@ -11774,20 +12064,22 @@ class ControlWindow(QMainWindow):
             self._mark_service_modified(True)
 
     def _clear_service(self):
-        if self._service_items and QMessageBox.question(
-            self, "Clear Service", "Ștergi tot serviciul?",
+        if any(t.get("items") for t in self._service_tabs) and QMessageBox.question(
+            self, "Clear Service", "Ștergi tot serviciul (toate filele)?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         ) != QMessageBox.StandardButton.Yes:
             return
-        self._service_items.clear()
+        self._service_tabs = [{"name": "Serviciu", "items": []}]
+        self._active_tab = 0
         self._service_path = ""
+        self._refresh_service_tabbar()
         self._refresh_service_list()
         self._mark_service_modified(False)
 
     # ── Service file save/load ────────────────────────────────────────────────
 
     def _save_service(self):
-        if not self._service_items:
+        if not any(t.get("items") for t in self._service_tabs):
             QMessageBox.information(self, "Serviciu gol", "Adaugă cântece la serviciu înainte de salvare.")
             return
         default = self._service_path or "serviciu.gps"
@@ -11797,7 +12089,7 @@ class ControlWindow(QMainWindow):
         if not path:
             return
         try:
-            count = sm.save_service(path, self._service_items, self._profile_name)
+            count = sm.save_service_tabs(path, self._service_tabs, self._profile_name)
             self._service_path = path
             self._mark_service_modified(False)
             self._push_recent_service(path)
@@ -11815,23 +12107,23 @@ class ControlWindow(QMainWindow):
             return
         try:
             result = sm.load_service(path)
-            self._service_items = result["items"]
+            self._apply_loaded_service(result)
             self._service_path = path
             self._push_recent_service(path)
-            self._refresh_service_list()
             meta = result.get("metadata", {})
             self._update_status(
                 song_msg=f"Serviciu: {os.path.basename(path)} — {meta.get('item_count', '?')} items"
             )
             self._mark_service_modified(False)
 
-            # Check for songs missing from the local DB
+            # Check for songs missing from the local DB (din toate filele)
             missing = []
-            for item in self._service_items:
-                if item.get("type", "song") == "song":
-                    song_id = item.get("song_id")
-                    if song_id and not db.get_song(song_id):
-                        missing.append(item.get("title", f"ID {song_id}"))
+            for _tab in self._service_tabs:
+                for item in _tab.get("items", []):
+                    if item.get("type", "song") == "song":
+                        song_id = item.get("song_id")
+                        if song_id and not db.get_song(song_id):
+                            missing.append(item.get("title", f"ID {song_id}"))
             if missing:
                 missing_list = "\n".join(f"  • {t}" for t in missing[:10])
                 if len(missing) > 10:
@@ -13269,9 +13561,8 @@ class ControlWindow(QMainWindow):
             try:
                 import service_manager as _sm
                 result = _sm.load_service(path)
-                self._service_items = result["items"]
+                self._apply_loaded_service(result)
                 self._service_path = path
-                self._refresh_service_list()
                 self._mark_service_modified(False)
                 meta = result.get("metadata", {})
                 self._update_status(

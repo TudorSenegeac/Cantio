@@ -104,12 +104,53 @@ def save_service(path: str, items: list[dict], profile_name: str = "Default") ->
     return len(service_items)
 
 
+def save_service_tabs(path: str, tabs: list[dict], profile_name: str = "Default") -> int:
+    """
+    Salvează un serviciu cu FILE (tab-uri) într-un .gps.
+
+    tabs: listă de {"name": str, "items": [item dicts]}.
+    Scrie `tabs.json` (filele) ȘI `service.json` cu TOATE itemele aplatizate,
+    ca versiunile vechi (care citesc doar service.json) să încarce tot serviciul.
+    """
+    norm_tabs = []
+    flat = []
+    for t in tabs:
+        items = []
+        for i, item in enumerate(t.get("items", [])):
+            it = dict(item)          # păstrează toate câmpurile (temă, fundal etc.)
+            it["order"] = i
+            items.append(it)
+            flat.append(dict(it, order=len(flat)))
+        norm_tabs.append({"name": t.get("name", "Serviciu"), "items": items})
+
+    metadata = {
+        "app": "Cantio",
+        "version": "2.1.0",
+        "profile": profile_name,
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "item_count": len(flat),
+        "tab_count": len(norm_tabs),
+    }
+
+    if not path.endswith(".gps"):
+        path += ".gps"
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("tabs.json", json.dumps(norm_tabs, ensure_ascii=False, indent=2))
+        zf.writestr("service.json", json.dumps(flat, ensure_ascii=False, indent=2))
+        zf.writestr("metadata.json", json.dumps(metadata, ensure_ascii=False, indent=2))
+
+    add_recent_file(path)
+    return len(flat)
+
+
 def load_service(path: str) -> dict:
     """
     Load a .gps service file.
 
     Returns dict:
-        items    - list of item dicts (same schema as save_service input)
+        tabs     - listă de {"name", "items"}  (dacă fișierul are file)
+        items    - list of item dicts          (fișier vechi, fără file)
         metadata - metadata dict
     """
     if not os.path.exists(path):
@@ -117,12 +158,26 @@ def load_service(path: str) -> dict:
 
     with zipfile.ZipFile(path, "r") as zf:
         names = zf.namelist()
-        if "service.json" not in names:
-            raise ValueError("Invalid .gps file: missing service.json")
-        items = json.loads(zf.read("service.json").decode("utf-8"))
         metadata = {}
         if "metadata.json" in names:
             metadata = json.loads(zf.read("metadata.json").decode("utf-8"))
+
+        # Format nou cu file (tab-uri)
+        if "tabs.json" in names:
+            tabs = json.loads(zf.read("tabs.json").decode("utf-8"))
+            if isinstance(tabs, list):
+                for t in tabs:
+                    if isinstance(t, dict):
+                        t.setdefault("name", "Serviciu")
+                        if not isinstance(t.get("items"), list):
+                            t["items"] = []
+                        t["items"].sort(key=lambda x: x.get("order", 0))
+                add_recent_file(path)
+                return {"tabs": tabs, "metadata": metadata}
+
+        if "service.json" not in names:
+            raise ValueError("Invalid .gps file: missing service.json")
+        items = json.loads(zf.read("service.json").decode("utf-8"))
 
     # Sort by order field
     items.sort(key=lambda x: x.get("order", 0))
