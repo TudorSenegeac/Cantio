@@ -213,11 +213,22 @@ requestAnimationFrame(bgEngineLoop);
 // state.overlays = [{ id, name, doc(bg-engine JSON), hideOnText }] — mai multe
 // pot fi active simultan. Fiecare se randează pe canvas-overlay (z-index 5).
 let _overStart = 0;
-let _lastTextBounds = null;      // {x0,y0,x1,y1} px — setat de drawText (auto-hide)
+let _lastTextBounds = null;      // {x0,y0,x1,y1} px — uniunea textului (compat)
+let _lastTextLineRects = null;   // [{x0,y0,x1,y1}] px — caseta FIECĂRUI rând (auto-hide precis)
 const _overFade = {};            // id -> factor curent 0..1 (tranziție auto-hide)
 
 function _rectsIntersect(a, b) {
   return a && b && a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+}
+
+// Overlap PRECIS cu textul: verifică rândurile reale (nu caseta-union, care la
+// text centrat/înalt acoperă colțuri goale și ascundea ceasul degeaba).
+function _textOverlaps(rect) {
+  if (_lastTextLineRects && _lastTextLineRects.length) {
+    for (const r of _lastTextLineRects) { if (_rectsIntersect(rect, r)) return true; }
+    return false;
+  }
+  return _rectsIntersect(rect, _lastTextBounds);
 }
 
 function _overlayBBox(doc, W, H) {
@@ -269,9 +280,9 @@ function overlayLoop(ts) {
             if (!ov || !ov.doc) continue;
             // auto-ascundere opțională dacă overlay-ul se suprapune cu textul
             let target = 1;
-            if (ov.hideOnText && _lastTextBounds) {
+            if (ov.hideOnText && (_lastTextLineRects || _lastTextBounds)) {
               const bb = _overlayBBox(ov.doc, cvOver.width, cvOver.height);
-              if (_rectsIntersect(bb, _lastTextBounds)) target = 0;
+              if (_textOverlaps(bb)) target = 0;
             }
             const cur = _overFade[ov.id] != null ? _overFade[ov.id] : 1;
             let next = cur + (target - cur) * 0.18;   // ease
@@ -1691,7 +1702,7 @@ function drawFrame(ctx) {
 
   // Projector-off mode
   if (state.projOff) {
-    _lastTextBounds = null;   // fără text de versuri → overlay-urile pot reapărea
+    _lastTextBounds = null; _lastTextLineRects = null;   // fără text de versuri → overlay-urile pot reapărea
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#333';
@@ -1704,7 +1715,7 @@ function drawFrame(ctx) {
 
   // ── Presentation slide mode ─────────────────────────────────────────────
   if (state.presMode && state.presSlide) {
-    _lastTextBounds = null;   // prezentările nu folosesc caseta textului de versuri
+    _lastTextBounds = null; _lastTextLineRects = null;   // prezentările nu folosesc caseta textului de versuri
     drawPresSlide(ctx, W, H, state.presSlide);
     drawOverlays(ctx, W, H);
     return;
@@ -1769,7 +1780,7 @@ function drawFrame(ctx) {
 
   // Black screen
   if (state.isBlack) {
-    _lastTextBounds = null;   // ecran negru → fără text → ceasul/overlay-urile reapar
+    _lastTextBounds = null; _lastTextLineRects = null;   // ecran negru → fără text → ceasul/overlay-urile reapar
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
     drawOverlays(ctx, W, H);
@@ -1785,7 +1796,7 @@ function drawFrame(ctx) {
   } else {
     // Niciun text live (slide gol sau „Șterge text") → caseta textului dispare,
     // ca ceasul cu auto-ascundere și overlay-urile hideOnText să reapară.
-    _lastTextBounds = null;
+    _lastTextBounds = null; _lastTextLineRects = null;
   }
 
   // Bible reference (bottom-right when source is 'bible')
@@ -2220,17 +2231,27 @@ function drawStyledText(rawText, opacity, dx, dy) {
 
   const align = _normAlign(s.text_align);
 
-  // Caseta reală a textului (pentru auto-ascunderea overlay-urilor)
+  // Casetele reale ale textului, PER RÂND (pt. auto-ascundere precisă a overlay-urilor)
   {
-    let maxLW = 0;
-    for (const runs of lines) { const lw = _lineW(ctxC, runs, bold, currentSize, family); if (lw > maxLW) maxLW = lw; }
-    const bx = _fb ? _fb.x : 0, bw = _fb ? _fb.w : w;
-    const cx0 = _fb ? bx : 0;
-    const tx0 = align === 'left' ? (cx0 + (_fb ? 0 : margin))
-              : align === 'right' ? (cx0 + bw - maxLW - (_fb ? 0 : margin))
-              : (cx0 + bw / 2 - maxLW / 2);
-    const ty0 = startY - currentSize * 0.85;
-    _lastTextBounds = { x0: tx0, y0: ty0, x1: tx0 + maxLW, y1: startY + (lines.length - 1) * lineH + currentSize * 0.25 };
+    const bw = _fb ? _fb.w : w;
+    const cx0 = _fb ? _fb.x : 0;
+    const mrg = _fb ? 0 : margin;
+    const rects = []; let maxLW = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const lw = _lineW(ctxC, lines[i], bold, currentSize, family);
+      if (lw <= 0.5) continue;                       // rând gol → nu ocupă spațiu
+      if (lw > maxLW) maxLW = lw;
+      const lx0 = align === 'left'  ? (cx0 + mrg)
+                : align === 'right' ? (cx0 + bw - lw - mrg)
+                : (cx0 + bw / 2 - lw / 2);
+      rects.push({ x0: lx0, y0: startY + i * lineH - currentSize * 0.85,
+                   x1: lx0 + lw, y1: startY + i * lineH + currentSize * 0.25 });
+    }
+    _lastTextLineRects = rects.length ? rects : null;
+    _lastTextBounds = rects.length ? {
+      x0: Math.min(...rects.map(r => r.x0)), y0: rects[0].y0,
+      x1: Math.max(...rects.map(r => r.x1)), y1: rects[rects.length - 1].y1
+    } : null;
   }
 
   ctxC.save();
@@ -2295,7 +2316,7 @@ function drawStyledText(rawText, opacity, dx, dy) {
 }
 
 function drawText(text, opacity, dx, dy) {
-  if (!text) { _lastTextBounds = null; return; }
+  if (!text) { _lastTextBounds = null; _lastTextLineRects = null; return; }
   if (opacity <= 0) return;
   if (!ctxC || !cvCurr) return;
   // Text cu marcaje de stil (italic / evidentiere) -> randare pe run-uri.
@@ -2439,13 +2460,22 @@ function drawText(text, opacity, dx, dy) {
        : align === 'right' ? w - margin
        : w / 2);
 
-  // ── Caseta reală a textului (pentru auto-ascunderea overlay-urilor) ─────────
+  // ── Casetele reale ale textului, PER RÂND (auto-ascundere precisă overlay) ──
   {
-    let maxLW = 0;
-    for (const ln of lines) { const lw = ctxC.measureText(ln).width; if (lw > maxLW) maxLW = lw; }
-    const tx0 = align === 'left' ? baseX : align === 'right' ? baseX - maxLW : baseX - maxLW / 2;
-    const ty0 = startY - currentSize * 0.85;
-    _lastTextBounds = { x0: tx0, y0: ty0, x1: tx0 + maxLW, y1: startY + (lines.length - 1) * lineH + currentSize * 0.25 };
+    const rects = []; let maxLW = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const lw = ctxC.measureText(lines[i]).width;
+      if (lw <= 0.5) continue;                       // rând gol → nu ocupă spațiu
+      if (lw > maxLW) maxLW = lw;
+      const lx0 = align === 'left' ? baseX : align === 'right' ? baseX - lw : baseX - lw / 2;
+      rects.push({ x0: lx0, y0: startY + i * lineH - currentSize * 0.85,
+                   x1: lx0 + lw, y1: startY + i * lineH + currentSize * 0.25 });
+    }
+    _lastTextLineRects = rects.length ? rects : null;
+    _lastTextBounds = rects.length ? {
+      x0: Math.min(...rects.map(r => r.x0)), y0: rects[0].y0,
+      x1: Math.max(...rects.map(r => r.x1)), y1: rects[rects.length - 1].y1
+    } : null;
   }
 
   // ── Echo: big faint copy of the text behind (concert "ghost lyric" look) ────
@@ -3670,9 +3700,9 @@ function drawClock(ctx, W, H) {
   const autoHide = (clk.auto_hide === true || clk.auto_hide === 'true'
                     || s.clock_auto_hide === 'true' || s.clock_auto_hide === true);
   let target = state.clockActive ? 1 : 0;
-  if (target && autoHide && _lastTextBounds) {
+  if (target && autoHide && (_lastTextLineRects || _lastTextBounds)) {
     const cb = { x0: x - pad, y0: y - fontSize, x1: x + textW + pad, y1: y + pad };
-    if (_rectsIntersect(cb, _lastTextBounds)) target = 0;   // se reafișează când e gol
+    if (_textOverlaps(cb)) target = 0;   // doar dacă un RÂND real acoperă ceasul
   }
   _clockFadeV += (target - _clockFadeV) * 0.14;             // ease ~ fade lin
   if (Math.abs(target - _clockFadeV) < 0.01) _clockFadeV = target;

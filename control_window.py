@@ -11179,10 +11179,16 @@ class ControlWindow(QMainWindow):
         self._refresh_categories()
         self._load_library()
 
-    def _on_service_loaded(self, items: list):
+    def _on_service_loaded(self, items):
+        # load_service() întoarce {"items": [...], "metadata": {...}} — acceptă și
+        # dict-ul întreg, nu doar lista (altfel „Ultimul serviciu" golea tot + eroare).
+        if isinstance(items, dict):
+            items = items.get("items", [])
+        if not isinstance(items, list):
+            items = []
         self._service_items = items
         self._refresh_service_list()
-        self._update_status(song_msg=f"Serviciu importat: {len(items)} items")
+        self._update_status(song_msg=f"Serviciu încărcat: {len(items)} items")
 
     def _on_online_send_live(self, slides: list, title: str, author: str):
         """Handle 'Trimite Live' from Online Songs tab."""
