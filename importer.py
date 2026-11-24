@@ -13,9 +13,18 @@ from pathlib import Path
 
 
 # ── Curățare text importat (VideoPsalm etc.) ──────────────────────────────────
-# Marcaje VideoPsalm care nu trebuie afișate: <s1076>, </s>, <sb>, <chorus> etc.
-_VP_TAG_RE = re.compile(r"</?\s*(?:s\d*|sb|chorus|verse|bridge|tag|c\d*)\s*>",
-                        re.IGNORECASE)
+# Marcaje de import (VideoPsalm/SongBook) care nu trebuie afișate:
+#   <s1846> (mărime), </s>, <sb>, <chorus>/<verse>/<bridge>/<tag> (secțiuni),
+#   <cFF000000> (culoare), <kFFFFFFFF> (evidențiere/fundal), <i>/<b>/<u> + închideri.
+# Cantio folosește propriile marcaje [[i]]/[[u]]/[[s]] — NU sunt atinse aici.
+_VP_TAG_RE = re.compile(
+    r"</?\s*(?:"
+    r"s\d*"                        # <s1846>, </s>
+    r"|[ck](?:[0-9A-Fa-f]{6,8})?"  # <cFF000000>, <kFFFFFFFF>, </c>, </k>
+    r"|[ibu]"                      # <i>, <b>, <u> + închideri
+    r"|sb|chorus|verse|bridge|tag" # secțiuni
+    r")\s*>",
+    re.IGNORECASE)
 # Numere de verset de tip "<1076>" sau coduri izolate.
 _VP_NUMTAG_RE = re.compile(r"<\s*\d+\s*>")
 

@@ -1692,6 +1692,70 @@ def purge_imported_bibles():
         pass
 
 
+def clean_song_import_artifacts():
+    """O singură dată (marker): curăță marcajele reziduale de import
+    (<s1846>, <cFF…>, <kFFFFFFFF>, <i>/<b>/<u> etc.) din cântările DEJA
+    existente în DB — nu doar ascunse la afișare. Sare peste cântările curate,
+    nu atinge title/author (deci FTS rămâne valid) și nu ridică excepții."""
+    import os as _os, json as _json
+    try:
+        from importer import clean_imported_lyrics
+    except Exception:
+        return
+    try:
+        base = _os.path.join(_os.path.expanduser("~"), "Cantio")
+        marker = _os.path.join(base, ".songs_artifacts_cleaned_v1")
+        if _os.path.exists(marker):
+            return
+        conn = get_songs_db()
+        try:
+            rows = conn.execute("SELECT id, content, slides FROM songs").fetchall()
+        except Exception:
+            rows = []
+        fixed = 0
+        for r in rows:
+            try:
+                sid = r["id"]
+                content = r["content"] if r["content"] is not None else ""
+                try:
+                    slides = _json.loads(r["slides"]) if r["slides"] else []
+                except Exception:
+                    slides = []
+                new_content = clean_imported_lyrics(content)
+                changed = (new_content != content)
+                new_slides = []
+                for item in slides:
+                    if isinstance(item, str):
+                        c = clean_imported_lyrics(item)
+                        changed = changed or (c != item)
+                        new_slides.append(c)
+                    elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                        c = clean_imported_lyrics(item["text"])
+                        if c != item["text"]:
+                            changed = True
+                            item = dict(item); item["text"] = c
+                        new_slides.append(item)
+                    else:
+                        new_slides.append(item)
+                if changed:
+                    conn.execute(
+                        "UPDATE songs SET content=?, slides=? WHERE id=?",
+                        (new_content,
+                         _json.dumps(new_slides, ensure_ascii=False), sid))
+                    fixed += 1
+            except Exception:
+                pass
+        if fixed:
+            conn.commit()
+        try:
+            with open(marker, "w", encoding="utf-8") as f:
+                f.write("cleaned %d songs\n" % fixed)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
 # ── Stage layouts (stage.json) ────────────────────────────────────────────────
 
 def get_stage_layouts() -> dict:

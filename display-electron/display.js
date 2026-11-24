@@ -1691,6 +1691,7 @@ function drawFrame(ctx) {
 
   // Projector-off mode
   if (state.projOff) {
+    _lastTextBounds = null;   // fără text de versuri → overlay-urile pot reapărea
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#333';
@@ -1703,6 +1704,7 @@ function drawFrame(ctx) {
 
   // ── Presentation slide mode ─────────────────────────────────────────────
   if (state.presMode && state.presSlide) {
+    _lastTextBounds = null;   // prezentările nu folosesc caseta textului de versuri
     drawPresSlide(ctx, W, H, state.presSlide);
     drawOverlays(ctx, W, H);
     return;
@@ -1767,6 +1769,7 @@ function drawFrame(ctx) {
 
   // Black screen
   if (state.isBlack) {
+    _lastTextBounds = null;   // ecran negru → fără text → ceasul/overlay-urile reapar
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
     drawOverlays(ctx, W, H);
@@ -1779,6 +1782,10 @@ function drawFrame(ctx) {
     drawDualText();
   } else if (state.text && state.text.trim().length > 0 && _textOp > 0.001) {
     drawText(state.text, _textOp, 0, 0);
+  } else {
+    // Niciun text live (slide gol sau „Șterge text") → caseta textului dispare,
+    // ca ceasul cu auto-ascundere și overlay-urile hideOnText să reapară.
+    _lastTextBounds = null;
   }
 
   // Bible reference (bottom-right when source is 'bible')

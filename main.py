@@ -150,6 +150,13 @@ def main():
         except Exception:
             pass
 
+        # 1.5.4: curăță marcajele reziduale de import din cântările existente
+        # (o singură dată, în siguranță — nu doar ascunse la afișare).
+        try:
+            db.clean_song_import_artifacts()
+        except Exception:
+            pass
+
         # Re-apply language for the selected profile (may differ from Default)
         try:
             _profile_lang = db.get_settings().get("language", "ro")
