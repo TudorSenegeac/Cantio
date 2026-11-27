@@ -647,6 +647,7 @@ function setCustomBackground(doc, transition) {
 // Transition
 let transition = { active: false, type: 'fade', duration: 400, start: 0, progress: 1 };
 let _animRunning = false;   // ensures a single animLoop rAF chain at a time
+let _lastAnimTick = 0;      // ts al ultimului tick de animație (recuperare blocaj)
 
 // Ticker scroll
 let tickerX    = 0;
@@ -685,20 +686,15 @@ let gradientAnim = {
   speed:  0.5,
 };
 
-// ── Visual self-test (fires immediately on load) ──────────────────────────────
+// ── Idle frame (la deschiderea displayului, înainte de orice conținut) ────────
+// Ecran negru curat — NU mai afișăm placeholder-ul „CantioPresenter Display"
+// (apărea urât la Ctrl+P / buton). Fundalul ferestrei e deja negru.
 function testRender() {
   if (!ctxC) return;
   const W = cvCurr.width  || window.innerWidth  || 1920;
   const H = cvCurr.height || window.innerHeight || 1080;
-  console.log('[Display.js] testRender', W, 'x', H);
-  ctxC.fillStyle = '#000033';
-  ctxC.fillRect(0, 0, W, H);
-  ctxC.fillStyle = '#ffffff';
-  ctxC.font = 'bold 48px Arial, sans-serif';
-  ctxC.textAlign = 'center';
-  ctxC.textBaseline = 'middle';
-  ctxC.fillText('CantioPresenter Display — Gata', W / 2, H / 2);
-  console.log('[Display.js] testRender OK');
+  ctxC.clearRect(0, 0, W, H);
+  console.log('[Display.js] idle frame', W, 'x', H);
 }
 
 // ── DOM ready ─────────────────────────────────────────────────────────────────
@@ -706,6 +702,9 @@ document.addEventListener('DOMContentLoaded', () => {
   console.log('[Display.js] DOMContentLoaded');
   resize();
   testRender();
+  // Semnalează primul frame (negru) ca fereastra să facă fade-in imediat la
+  // deschidere — chiar și fără conținut (Ctrl+P / buton), nu doar la Enter.
+  _signalFirstRender();
   requestAnimationFrame(mainLoop);
 });
 
@@ -1361,6 +1360,15 @@ function capturePrev() {
 function startTransition(type, duration) {
   if (!ctxC || !cvCurr) return;
   const W = cvCurr.width, H = cvCurr.height;
+  // Canvas nedimensionat (fereastră încă neinițializată pe laptop lent) → cut
+  // sigur în loc de o tranziție ruptă (bufOld/bufNew 0×0 = ecran gol).
+  if (!W || !H) { try { renderCurrent(); } catch (e) {} return; }
+  // Recuperare blocaj: dacă bucla de animație a rămas marcată activă dar nu a mai
+  // avansat de >500ms (RAF throttle-uit pe laptop lent sau o excepție anterioară),
+  // o repornim — altfel toate tranzițiile din sesiune rămân „cut" (bug-ul raportat).
+  if (_animRunning && (performance.now() - _lastAnimTick > 500)) {
+    _animRunning = false;
+  }
 
   // Transitions composite ONLY the text/foreground canvas. The live background
   // (video / animated custom bg) keeps playing underneath and is never frozen
@@ -1408,13 +1416,21 @@ function easeOutCubic(t) {
 }
 
 function animLoop(ts) {
+  _lastAnimTick = ts;
   if (!transition.active) { _animRunning = false; return; }
-  const elapsed      = ts - transition.start;
-  transition.progress = Math.min(1, elapsed / Math.max(1, transition.duration));
-  const p = easeOutCubic(transition.progress);
-
-  applyTransitionFrame(transition.type, p);
-
+  try {
+    const elapsed      = ts - transition.start;
+    transition.progress = Math.min(1, elapsed / Math.max(1, transition.duration));
+    const p = easeOutCubic(transition.progress);
+    applyTransitionFrame(transition.type, p);
+  } catch (e) {
+    // O excepție nu trebuie să lase _animRunning blocat (altfel se opresc TOATE
+    // tranzițiile ulterioare din sesiune).
+    console.error('[transition] animLoop:', e);
+    _animRunning = false;
+    try { endTransition(); } catch (e2) {}
+    return;
+  }
   if (transition.progress < 1) {
     requestAnimationFrame(animLoop);
   } else {
