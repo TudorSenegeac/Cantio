@@ -7994,8 +7994,50 @@ class ControlWindow(QMainWindow):
             pass
 
     # ── Arrangements (verse/chorus sequences, ProPresenter-style) ────────────
+    @staticmethod
+    def _html_to_marked_text(html: str) -> str:
+        """Convertește HTML-ul bogat din QTextEdit în text simplu cu marcaje
+        [[i]]/[[u]]/[[s]] (italic/subliniere/tăiere). Esențial: display-ul nu
+        trebuie să primească NICIODATĂ cod HTML brut — altfel apare pe proiector."""
+        try:
+            from PyQt6.QtGui import QTextDocument
+            doc = QTextDocument()
+            doc.setHtml(html)
+            block_strs = []
+            b = doc.begin()
+            while b.isValid():
+                s = ""
+                it = b.begin()
+                while not it.atEnd():
+                    frag = it.fragment()
+                    if frag.isValid():
+                        cf = frag.charFormat()
+                        pre, post = "", ""
+                        if cf.fontItalic():
+                            pre += "[[i]]"; post = "[[/i]]" + post
+                        if cf.fontUnderline():
+                            pre += "[[u]]"; post = "[[/u]]" + post
+                        if cf.fontStrikeOut():
+                            pre += "[[s]]"; post = "[[/s]]" + post
+                        s += pre + frag.text() + post
+                    it += 1
+                block_strs.append(s)
+                b = b.next()
+            return "\n".join(block_strs).strip()
+        except Exception:
+            # Fallback dur: scoate toate tag-urile ca să nu scape cod pe ecran.
+            import re as _re_h
+            return _re_h.sub(r"<[^>]+>", "", html or "")
+
     def _slide_text(self, slide):
         txt = slide.get("text", "") if isinstance(slide, dict) else str(slide)
+        # Document HTML din editor (format bogat) → convertește în text cu marcaje
+        # [[i]]. NICIODATĂ HTML brut la display (altfel apare codul pe proiector).
+        if isinstance(txt, str):
+            _lt = txt.lstrip()[:200].lower()
+            if (_lt.startswith("<!doctype") or _lt.startswith("<html")
+                    or "<body" in _lt or "qrichtext" in _lt):
+                txt = self._html_to_marked_text(txt)
         # Curăță marcajele reziduale de import (VideoPsalm <s1076>…</s>) la afișare.
         try:
             from importer import clean_imported_lyrics

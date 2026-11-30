@@ -2335,6 +2335,17 @@ function drawText(text, opacity, dx, dy) {
   if (!text) { _lastTextBounds = null; _lastTextLineRects = null; return; }
   if (opacity <= 0) return;
   if (!ctxC || !cvCurr) return;
+  // PLASĂ DE SIGURANȚĂ: dacă (din orice motiv) a scăpat un document HTML brut,
+  // NU-l randa ca text — extrage doar conținutul. Mai bine fără italic decât cod
+  // pe proiector. (Fix-ul real e în Python: _slide_text convertește HTML→[[i]].)
+  if (/^\s*(<!doctype|<html|<\?xml)/i.test(text) || /qrichtext=|<\/(p|span|body)>/i.test(text)) {
+    try {
+      const d = new DOMParser().parseFromString(text, 'text/html');
+      text = (d.body && (d.body.innerText || d.body.textContent)) || text.replace(/<[^>]+>/g, '');
+    } catch (e) { text = text.replace(/<[^>]+>/g, ''); }
+    text = text.replace(/ /g, ' ').trim();
+    if (!text) { _lastTextBounds = null; _lastTextLineRects = null; return; }
+  }
   // Text cu marcaje de stil (italic / evidentiere) -> randare pe run-uri.
   if (_MARK_RE.test(text)) {
     try { drawStyledText(text, opacity, dx, dy); return; }
