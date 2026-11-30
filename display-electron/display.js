@@ -706,6 +706,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // deschidere — chiar și fără conținut (Ctrl+P / buton), nu doar la Enter.
   _signalFirstRender();
   requestAnimationFrame(mainLoop);
+  // Re-randează o dată când fonturile web s-au așezat (siguranță peste _ensureFont).
+  try { if (document.fonts) document.fonts.ready.then(() => { try { renderCurrent(); } catch (e) {} }); } catch (e) {}
 });
 
 // Fallback: run immediately if DOM already ready
@@ -1697,6 +1699,34 @@ function _manualEnd(commit) {
 }
 
 // ── Render current frame (no transition) ─────────────────────────────────────
+// ── Încărcare fonturi web (fix: fontul ales se randa ca Times) ────────────────
+// Canvas-ul NU așteaptă fonturile web (Google Fonts); dacă fontul nu e încărcat
+// când desenăm, Chromium cade pe Times New Roman și NU re-randează. Așa că
+// încărcăm explicit fontul cerut și re-randăm o dată când e gata.
+const _fontLoaded  = new Set();
+const _fontPending = new Set();
+function _ensureFont(family) {
+  if (!family || typeof document === 'undefined' || !document.fonts
+      || typeof document.fonts.load !== 'function') return;
+  const key = String(family).toLowerCase();
+  if (_fontLoaded.has(key) || _fontPending.has(key)) return;
+  try {
+    if (document.fonts.check(`48px "${family}"`)
+        && document.fonts.check(`bold 48px "${family}"`)) {
+      _fontLoaded.add(key); return;
+    }
+  } catch (e) {}
+  _fontPending.add(key);
+  Promise.all([
+    document.fonts.load(`48px "${family}"`),
+    document.fonts.load(`bold 48px "${family}"`),
+    document.fonts.load(`italic 48px "${family}"`),
+  ]).then(() => {
+    _fontPending.delete(key); _fontLoaded.add(key);
+    try { renderCurrent(); } catch (e) {}   // re-randează cu fontul corect
+  }).catch(() => { _fontPending.delete(key); });
+}
+
 function renderCurrent() {
   if (!ctxC || !cvCurr) return;
   if (transition.active) return; // animLoop handles it
@@ -1713,6 +1743,7 @@ function drawFrame(ctx) {
   const W = ctx.canvas.width  || window.innerWidth;
   const H = ctx.canvas.height || window.innerHeight;
   const s = state.settings;
+  _ensureFont(s.font_family);   // încarcă fontul temei (altfel cade pe Times)
 
   const bgType = s.bg_type || 'color';
 
