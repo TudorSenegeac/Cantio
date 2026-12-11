@@ -2605,19 +2605,24 @@ class ControlWindow(QMainWindow):
             QMessageBox.warning(self, "IP", f"Nu s-a putut obține IP-ul.\n{e}")
 
     def _open_service_path(self, path: str):
-        if os.path.exists(path):
-            is_autosave = (path == self._autosave_service_path())
-            self._service_path = "" if is_autosave else path
-            try:
-                items = sm.load_service(path)
-                self._on_service_loaded(items)
-                if is_autosave:
-                    # E serviciul nesalvat recuperat — ramane marcat ca nesalvat.
-                    self._mark_service_modified(True)
-                else:
-                    self._push_recent_service(path)
-            except Exception as e:
-                QMessageBox.warning(self, "Eroare", f"Nu s-a putut deschide serviciul:\n{e}")
+        if not os.path.exists(path):
+            return
+        is_autosave = (path == self._autosave_service_path())
+        try:
+            result = sm.load_service(path)
+            if is_autosave:
+                # Recuperare serviciu nesalvat → restaurează TOT (toate filele).
+                self._service_path = ""
+                self._on_service_loaded(result)
+                self._mark_service_modified(True)
+            else:
+                # Serviciu recent → se deschide într-o FILĂ NOUĂ (nu înlocuiește).
+                base = os.path.splitext(os.path.basename(path))[0]
+                self._add_service_tabs_from_result(result, base)
+                self._push_recent_service(path)
+                self._mark_service_modified(True)
+        except Exception as e:
+            QMessageBox.warning(self, "Eroare", f"Nu s-a putut deschide serviciul:\n{e}")
 
     def _close_display(self):
         # Închiderea (din meniu SAU din remote) trebuie să facă aceeași curățenie
