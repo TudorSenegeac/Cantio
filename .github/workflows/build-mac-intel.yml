@@ -1,0 +1,50 @@
+name: Build macOS Intel
+
+# Construieste un .dmg pentru Mac-uri Intel (x86_64), pe un runner macos-13 (Intel),
+# si il ataseaza pe release-ul dat. Complementar build-ului principal, care produce
+# varianta Apple Silicon (arm64). Rulare manuala (workflow_dispatch).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag-ul release-ului pe care se ataseaza DMG-ul Intel (ex: v1.5.4-beta.1)'
+        required: true
+
+jobs:
+  build-mac-intel:
+    runs-on: macos-13   # runner Intel (x86_64)
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Python dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build (all)
+        run: python build.py all
+
+      - name: Redenumeste DMG cu sufix Intel
+        run: |
+          f=$(ls CantioPresenter-*-macOS.dmg | head -1)
+          base="${f%-macOS.dmg}"
+          mv "$f" "${base}-macOS-Intel.dmg"
+          ls -la *.dmg
+
+      - name: Ataseaza DMG-ul Intel pe release
+        run: gh release upload "${{ inputs.tag }}" CantioPresenter-*-macOS-Intel.dmg --clobber --repo "${{ github.repository }}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
