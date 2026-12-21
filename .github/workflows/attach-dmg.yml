@@ -1,0 +1,32 @@
+name: Attach DMG to release
+
+# Utilitar: ataseaza un artifact mac-dmg (dintr-o rulare existenta) pe un
+# release, direct pe serverele GitHub (retea rapida). Util cand urcarea
+# locala a .dmg-ului (sute de MB) este prea lenta.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'ID-ul rularii care contine artifactul mac-dmg'
+        required: true
+      tag:
+        description: 'Tag-ul release-ului pe care se ataseaza (ex: v1.5.4-beta.1)'
+        required: true
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download mac-dmg artifact
+        run: gh run download ${{ inputs.run_id }} -n mac-dmg -D dmg --repo "${{ github.repository }}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload DMG to release
+        run: gh release upload "${{ inputs.tag }}" dmg/*.dmg --clobber --repo "${{ github.repository }}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
