@@ -35,7 +35,7 @@ from translations import t, set_language
 
 # Initialise structured logging as early as possible
 _logger = setup_logger()
-_logger.info("Cantio pornit (v1.5.3)")
+_logger.info("Cantio pornit (v1.5.4)")
 
 
 def _global_exception_handler(exc_type, exc_value, exc_tb):
@@ -86,7 +86,7 @@ def main():
     # NU setăm ApplicationDisplayName — Qt îl adaugă la fiecare titlu de fereastră
     # ca „ - CantioPresenter", deci apărea de două ori (ex. „CantioPresenter — Cantio - CantioPresenter").
     app.setOrganizationName("CantioPresenter")
-    app.setApplicationVersion("1.5.3")
+    app.setApplicationVersion("1.5.4")
 
     # Prevent Qt from quitting automatically when the splash (or any dialog)
     # closes before the main window is visible — fixes the race condition where

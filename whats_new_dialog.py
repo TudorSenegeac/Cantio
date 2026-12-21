@@ -30,7 +30,7 @@ _CHANGELOG = {}
 
 
 class WhatsNewDialog(QDialog):
-    def __init__(self, parent=None, version: str = "1.5.3"):
+    def __init__(self, parent=None, version: str = "1.5.4"):
         super().__init__(parent)
         self.version = version
         self.setWindowTitle(f"Ce e nou — CantioPresenter v{version}")

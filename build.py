@@ -310,7 +310,7 @@ def build_installer_windows():
 ; Genererat automat de build.py
 
 !define APP_NAME "CantioPresenter"
-!define APP_VERSION "1.5.3"
+!define APP_VERSION "1.5.4"
 !define APP_PUBLISHER "Senegeac Tudor"
 !define APP_URL "https://cantioapp.com"
 !define APP_EXE "CantioPresenter.exe"
@@ -433,7 +433,7 @@ def build_installer_mac():
     script = """\
 #!/bin/bash
 APP_NAME="CantioPresenter"
-VERSION="1.5.3"
+VERSION="1.5.4"
 DMG_NAME="${APP_NAME}-v${VERSION}-macOS.dmg"
 APP_PATH="dist/${APP_NAME}.app"
 DMG_DIR="build/dmg_temp"
@@ -498,7 +498,7 @@ def build_installer_linux():
 """)
         return
 
-    run(["appimagetool", str(appdir), "CantioPresenter-v1.5.3-Linux.AppImage"])
+    run(["appimagetool", str(appdir), "CantioPresenter-v1.5.4-Linux.AppImage"])
     print("  ✅ AppImage Linux creat!")
 
 
@@ -541,7 +541,7 @@ def ensure_icon_ico():
 
 def main():
     print("=" * 60)
-    print("CANTIO BUILD SYSTEM v1.5.3")
+    print("CANTIO BUILD SYSTEM v1.5.4")
     print(f"Platformă: {platform.system()} {platform.machine()}")
     print(f"Python: {sys.version.split()[0]}")
     print("=" * 60)

@@ -109,26 +109,46 @@ jobs:
       - name: Create GitHub Release and upload files
         run: |
           TAG="${{ github.ref_name }}"
-          gh release create "$TAG" release-files/* \
-            --repo "${{ github.repository }}" \
-            --title "CantioPresenter $TAG" \
-            --notes "## CantioPresenter $TAG
+          # Tag-urile cu cratimă (ex: v1.5.4-beta.1) sunt PRE-RELEASE:
+          # nu devin "Latest", deci versiunea stabilă publică rămâne neschimbată.
+          if echo "$TAG" | grep -q '-'; then
+            PRERELEASE_FLAG="--prerelease"
+            NOTES="## CantioPresenter $TAG (versiune de test)
+
+          ⚠️ Versiune **beta**, pentru testeri. Poate conține erori. Versiunea stabilă recomandată rămâne cea marcată *Latest*.
+
+          ### Noutăți 1.5.4
+          - Corectare cod HTML care apărea pe proiector la italic live
+          - Ceas auto-ascundere mai inteligent (per rând de text) + reapare pe ecran negru
+          - File (tab-uri) în serviciu + import/export folder cu servicii
+          - Serviciu recent se deschide în filă nouă
+          - Font temă redat corect în live (nu mai apare Times New Roman)
+          - Curățare automată a marcajelor reziduale din cântări
+          - Fade la deschiderea ecranului + corecții diverse
+
+          ### Instalare
+          - **macOS**: deschide .dmg, trage în Applications, apoi right-click → Open prima dată
+          - **Windows**: rulează .exe ca Administrator
+
+          **Backup:** fă o copie a folderului \`Cantio\` înainte."
+          else
+            PRERELEASE_FLAG=""
+            NOTES="## CantioPresenter $TAG
 
           ### Descărcare
           - **Windows**: \`CantioPresenter-Setup-*-Windows.exe\` — rulează ca Administrator
           - **macOS**: \`CantioPresenter-*-macOS.dmg\` — trage în Applications (right-click → Open prima dată)
-
-          ### Noutăți 1.5.3
-          - Overlay-uri peste ecranul live (ceas, ticker, logo, forme)
-          - Control complet de pe telefon (Remote): previzualizare 1:1, Looks, Macros
-          - Fundaluri & teme noi gata-făcute + casetă text liberă + fundal per etichetă
-          - Traducere mult mai bună (DeepL) + 10 limbi offline
-          - Performanță (GPU) + zeci de corecții
 
           ### Cerințe
           - Windows 10/11 64-bit (sau macOS 10.14+)
           - 4 GB RAM, 500 MB spațiu liber
 
           **Backup:** fă o copie a folderului \`Cantio\` înainte de instalare (cântările sunt păstrate oricum)."
+          fi
+          gh release create "$TAG" release-files/* \
+            --repo "${{ github.repository }}" \
+            --title "CantioPresenter $TAG" \
+            $PRERELEASE_FLAG \
+            --notes "$NOTES"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

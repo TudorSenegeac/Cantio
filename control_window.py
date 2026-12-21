@@ -2709,7 +2709,7 @@ class ControlWindow(QMainWindow):
         """Arată „Ce e nou" dacă s-a instalat o versiune nouă peste una veche."""
         try:
             from PyQt6.QtWidgets import QApplication
-            ver = (QApplication.applicationVersion() or "1.5.3").strip()
+            ver = (QApplication.applicationVersion() or "1.5.4").strip()
             from whats_new_dialog import maybe_show_whats_new
             maybe_show_whats_new(self, ver)
         except Exception as e:
@@ -10862,7 +10862,7 @@ class ControlWindow(QMainWindow):
             pass
         try:
             from welcome_dialog import WelcomeDialog
-            ver = "1.5.3"
+            ver = "1.5.4"
             try:
                 app = QApplication.instance()
                 if app and app.applicationVersion():
@@ -11560,7 +11560,7 @@ class ControlWindow(QMainWindow):
 
     def _show_feedback(self):
         from feedback_dialog import FeedbackDialog
-        ver = "1.5.3"
+        ver = "1.5.4"
         try:
             app = QApplication.instance()
             if app and app.applicationVersion():
